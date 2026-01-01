@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>8方向ランダム矢印</title>
+
+<style>
+:root{
+  --bg:#05070a;
+  --neon:#39ff14;
+  --neonGlow: rgba(57,255,20,.85);
+  --arrowSize: min(56vmin, 360px);
+  --radius: 20px;
+  --text: rgba(255,255,255,.9);
+  --muted: rgba(255,255,255,.65);
+}
+html,body{height:100%;margin:0;}
+body{
+  background: radial-gradient(900px 600px at 50% 10%, rgba(57,255,20,.12), transparent 60%), var(--bg);
+  color:var(--text);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+.wrap{height:100%;display:flex;align-items:center;justify-content:center;padding:16px;}
+.card{
+  width:min(720px,96vw);
+  background: rgba(255,255,255,.05);
+  border-radius: var(--radius);
+  border:1px solid rgba(255,255,255,.12);
+  padding:18px;
+}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
+.timer{
+  font-size:22px;font-weight:800;letter-spacing:.04em;
+  color:var(--neon);text-shadow:0 0 12px var(--neonGlow);
+}
+.stage{
+  margin:12px 0 16px;display:flex;justify-content:center;align-items:center;
+  background: rgba(0,0,0,.35);border-radius: var(--radius);padding:14px;
+  position: relative;
+}
+#arrowSvg{
+  width:var(--arrowSize);height:var(--arrowSize);
+  filter: drop-shadow(0 0 22px var(--neonGlow));
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.pulse{ transform: scale(1.04); }
+
+.overlay{
+  position:absolute; inset:0;
+  display:flex; align-items:center; justify-content:center;
+  font-size: min(18vmin, 120px);
+  font-weight: 900;
+  color: var(--neon);
+  text-shadow: 0 0 22px var(--neonGlow);
+  background: rgba(0,0,0,.25);
+  border-radius: var(--radius);
+  opacity:0;
+  pointer-events:none;
+  transition: opacity 120ms ease;
+}
+.overlay.on{ opacity:1; }
+
+.controls{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;}
+.row{display:flex;gap:10px;flex-wrap:wrap;}
+button{
+  background: transparent;color:var(--neon);
+  border:1px solid var(--neon);border-radius:14px;
+  padding:12px 14px;font-size:16px;font-weight:800;
+}
+button:disabled{opacity:.4;}
+input{
+  width:90px;padding:10px;border-radius:12px;
+  border:1px solid rgba(255,255,255,.2);
+  background:#000;color:var(--text);font-size:16px;
+}
+label{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:14px;}
+.small{font-size:12px;color:var(--muted);margin-top:10px;}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="top">
+      <div class="timer" id="time">00:00</div>
+      <button id="fs">全画面</button>
+    </div>
+
+    <div class="stage">
+      <div class="overlay" id="overlay">3</div>
+      <svg id="arrowSvg" viewBox="0 0 100 100">
+        <path d="M50 6 L72 34 H58 V92 H42 V34 H28 Z" fill="var(--neon)"/>
+      </svg>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <button id="start">開始</button>
+        <button id="stop" disabled>停止</button>
+        <button id="next">次へ</button>
+      </div>
+      <div class="row">
+        <label>間隔(秒)<input id="sec" type="number" min="0.2" step="0.1" value="2.0"></label>
+        <label>時間(分)<input id="min" type="number" min="0.5" step="0.5" value="3"></label>
+      </div>
+    </div>
+
+    <div class="small">
+      開始ボタン後に3秒カウントダウン→スタート。終了3秒前もカウントダウン音が鳴ります。
+    </div>
+  </div>
+</div>
+
+<script>
+/* ========= Audio ========= */
+let audioCtx = null;
+function ensureAudio(){
+  if(!audioCtx){
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if(audioCtx.state === "suspended") audioCtx.resume();
+}
+function beep(durationMs, freq=880, volume=0.15, type="sine"){
+  if(!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.value = volume;
+  o.connect(g).connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + durationMs/1000);
+}
+
+/* ========= UI / State ========= */
+const angles = [0,45,90,135,180,225,270,315];
+const arrow = document.getElementById("arrowSvg");
+const timeEl = document.getElementById("time");
+const overlay = document.getElementById("overlay");
+
+const startBtn = document.getElementById("start");
+const stopBtn  = document.getElementById("stop");
+const nextBtn  = document.getElementById("next");
+
+const secInput = document.getElementById("sec");
+const minInput = document.getElementById("min");
+
+let arrowTimer=null, timeTimer=null, remainSec=0;
+let countdownTimer=null;
+let running=false;
+
+function setButtons(isRunning){
+  running = isRunning;
+  startBtn.disabled = isRunning;
+  stopBtn.disabled  = !isRunning;
+}
+
+function pulse(){
+  arrow.classList.add("pulse");
+  setTimeout(()=>arrow.classList.remove("pulse"),140);
+}
+
+function showArrow(withBeep=true){
+  const a = angles[Math.floor(Math.random()*angles.length)];
+  arrow.style.transform = `rotate(${a}deg)`;
+  pulse();
+  if(withBeep) beep(80, 1000, 0.12); // 方向表示の短いビープ
+}
+
+function renderTime(){
+  const m = String(Math.floor(remainSec/60)).padStart(2,"0");
+  const s = String(remainSec%60).padStart(2,"0");
+  timeEl.textContent = `${m}:${s}`;
+}
+
+function showOverlay(n){
+  overlay.textContent = String(n);
+  overlay.classList.add("on");
+  arrow.style.opacity = "0.25";
+}
+function hideOverlay(){
+  overlay.classList.remove("on");
+  arrow.style.opacity = "1";
+}
+
+/* ========= Countdown helpers ========= */
+// 開始前3..2..1（音付き）→ 実際のスタート
+function preStartCountdown(startFn){
+  clearInterval(countdownTimer);
+  let n = 3;
+  showOverlay(n);
+  // 開始カウントダウン音（高め）
+  beep(120, 1200, 0.18);
+  countdownTimer = setInterval(()=>{
+    n--;
+    if(n<=0){
+      clearInterval(countdownTimer);
+      hideOverlay();
+      // スタート合図（少し低め）
+      beep(180, 800, 0.22);
+      startFn();
+      return;
+    }
+    showOverlay(n);
+    beep(120, 1200, 0.18);
+  }, 1000);
+}
+
+// 終了3秒前（3..2..1）音付き（トレーニングは継続したまま）
+function endCountdownBeep(rem){
+  // rem=3,2,1で呼ぶ。表示は上部タイマーに任せ、音だけ確実に鳴らす。
+  // 終了前カウントダウン音（少し低めで区別）
+  beep(120, 700, 0.20);
+}
+
+/* ========= Start/Stop ========= */
+function beginTraining(){
+  // 実トレ開始
+  remainSec = Math.round(Number(minInput.value||1)*60);
+  renderTime();
+  showArrow(true);
+
+  arrowTimer = setInterval(()=>showArrow(true), Math.max(.2, Number(secInput.value)||2)*1000);
+
+  timeTimer = setInterval(()=>{
+    remainSec--;
+    if(remainSec < 0) remainSec = 0;
+    renderTime();
+
+    // 終了3秒前のカウントダウン（音付き）
+    if(remainSec === 3 || remainSec === 2 || remainSec === 1){
+      endCountdownBeep(remainSec);
+    }
+
+    if(remainSec <= 0){
+      // 終了音（1秒）
+      beep(1000, 660, 0.24);
+      stop();
+    }
+  },1000);
+
+  setButtons(true);
+}
+
+function start(){
+  ensureAudio(); // iOSのためユーザー操作で有効化
+  stop();        // 既存停止
+  setButtons(false);
+  preStartCountdown(beginTraining);
+}
+
+function stop(){
+  clearInterval(arrowTimer);
+  clearInterval(timeTimer);
+  clearInterval(countdownTimer);
+  arrowTimer=timeTimer=countdownTimer=null;
+  hideOverlay();
+  setButtons(false);
+}
+
+startBtn.onclick = start;
+stopBtn.onclick  = stop;
+
+nextBtn.onclick = ()=>{
+  ensureAudio();
+  showArrow(true);
+};
+
+/* ========= Fullscreen ========= */
+document.getElementById("fs").onclick = async ()=>{
+  if(!document.fullscreenElement){
+    try{ await document.documentElement.requestFullscreen(); }catch(e){}
+  }else{
+    try{ await document.exitFullscreen(); }catch(e){}
+  }
+};
+</script>
+</body>
+</html>
